@@ -1,65 +1,182 @@
-import Image from "next/image";
+"use client";
+import { useState, useCallback } from "react";
+import SearchBar from "@/components/SearchBar";
+import WeatherCard from "@/components/WeatherCard";
+import WeatherDetails from "@/components/WeatherDetails";
+import ForecastCard from "@/components/ForecastCard";
+import ErrorMessage from "@/components/ErrorMessage";
+import { WeatherData, ForecastItem } from "@/lib/types";
+import { getWeatherBackground } from "@/lib/utils";
+import { CloudSun } from "lucide-react";
 
 export default function Home() {
+  const [weather, setWeather] = useState<WeatherData | null>(null);
+  const [forecast, setForecast] = useState<ForecastItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastQuery, setLastQuery] = useState<string | null>(null);
+
+  // Fetch forecast after we have coordinates
+  async function fetchForecast(lat: number, lon: number) {
+    try {
+      const res = await fetch(`/api/forecast?lat=${lat}&lon=${lon}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Forecast failed");
+      setForecast(data);
+    } catch {
+      // Forecast failing is non-critical — just don't show it
+      setForecast([]);
+    }
+  }
+
+  // Fetch weather by text query
+  const handleSearch = useCallback(async (query: string) => {
+    setLoading(true);
+    setError(null);
+    setLastQuery(query);
+
+    try {
+      const res = await fetch(`/api/weather?q=${encodeURIComponent(query)}`);
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "Failed to fetch weather.");
+        setWeather(null);
+        setForecast([]);
+        return;
+      }
+
+      setWeather(data);
+      await fetchForecast(data.lat, data.lon);
+    } catch {
+      setError("Network error. Check your connection and try again.");
+      setWeather(null);
+      setForecast([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Fetch weather by GPS coordinates
+  const handleGeolocate = useCallback(async (lat: number, lon: number) => {
+    setLoading(true);
+    setError(null);
+    setLastQuery(null);
+
+    try {
+      const res = await fetch(`/api/weather?lat=${lat}&lon=${lon}`);
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "Failed to fetch weather for your location.");
+        setWeather(null);
+        setForecast([]);
+        return;
+      }
+
+      setWeather(data);
+      await fetchForecast(data.lat, data.lon);
+    } catch {
+      setError("Network error. Check your connection and try again.");
+      setWeather(null);
+      setForecast([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Dynamic gradient background based on weather
+  const bgGradient = weather
+    ? getWeatherBackground(weather.description, weather.icon)
+    : "from-indigo-950 via-blue-950 to-slate-950";
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main
+      className={`min-h-screen bg-gradient-to-br ${bgGradient} transition-all duration-1000 ease-in-out`}
+    >
+      <div className="max-w-2xl mx-auto px-4 py-12">
+        {/* Header */}
+        <div className="text-center mb-10">
+          <div className="flex items-center justify-center gap-2 mb-1">
+            <CloudSun size={28} className="text-white/80" />
+            <h1 className="text-3xl font-black text-white tracking-tight">WeatherNow</h1>
+          </div>
+          <p className="text-white/50 text-sm mb-4">Real-time weather anywhere in the world</p>
+          <a href="/history" className="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 border border-white/10 px-4 py-1.5 rounded-xl text-white/80 text-sm transition-all hover:text-white">
+            View Weather Records
+          </a>
+        </div>
+
+        {/* Search */}
+        <SearchBar
+          onSearch={handleSearch}
+          onGeolocate={handleGeolocate}
+          loading={loading}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+
+        {/* Loading Spinner */}
+        {loading && (
+          <div className="text-center mt-16">
+            <div className="inline-block w-12 h-12 border-4 border-white/20 border-t-white rounded-full animate-spin" />
+            <p className="text-white/50 mt-4 text-sm">Fetching weather data…</p>
+          </div>
+        )}
+
+        {/* Error */}
+        {error && !loading && (
+          <ErrorMessage
+            message={error}
+            onRetry={lastQuery ? () => handleSearch(lastQuery) : undefined}
+          />
+        )}
+
+        {/* Weather Results */}
+        {weather && !loading && !error && (
+          <div className="mt-8 animate-fadeIn">
+            {/* Current Weather */}
+            <WeatherCard weather={weather} />
+
+            {/* Details Grid */}
+            <WeatherDetails weather={weather} />
+
+            {/* 5-Day Forecast */}
+            {forecast.length > 0 && (
+              <div className="mt-8">
+                <h3 className="text-white/60 text-xs uppercase tracking-widest mb-4 text-center">
+                  5-Day Forecast
+                </h3>
+                <div className="flex gap-3 overflow-x-auto pb-2 forecast-scroll justify-start sm:justify-center">
+                  {forecast.map((item) => (
+                    <ForecastCard key={item.dt} item={item} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Empty State */}
+        {!weather && !loading && !error && (
+          <div className="text-center mt-20 text-white/30">
+            <CloudSun size={56} className="mx-auto mb-4 opacity-40" />
+            <p className="text-lg font-light">Search for a city, zip code, or use GPS</p>
+            <p className="text-sm mt-1">e.g. "New York", "90210", "48.85,2.35"</p>
+          </div>
+        )}
+
+        {/* Footer / Info Section */}
+        <footer className="text-center mt-16 pt-8 border-t border-white/10">
+          <div className="max-w-xl mx-auto mb-6 bg-black/20 p-5 rounded-2xl border border-white/5">
+            <h4 className="text-white/70 text-sm font-semibold mb-2">About PM Accelerator</h4>
+            <p className="text-white/40 text-xs leading-relaxed">
+              The Product Manager Accelerator Program is designed to support PM professionals through every stage of their careers. From students looking for entry-level jobs to Directors looking to take on a leadership role, our program has helped over hundreds of students fulfill their career aspirations.
+            </p>
+          </div>
+          <p className="text-white/30 text-xs">
+            Designed by <strong>Anvita</strong> • Powered by OpenWeatherMap
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+        </footer>
+      </div>
+    </main>
   );
 }
